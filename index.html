@@ -1102,6 +1102,7 @@ function renderEch() {
       </div>
       <button class="btn-p" onclick="ech_agregar()">+ Agregar echeq</button>
     </div>
+    <div id="e-vencidos" class="alert-box alert-danger"></div>
     <div class="section">
       <div class="sec-title">Echeqs emitidos <span class="badge b-blue" id="e-badge">0</span></div>
       <div class="filter-row">
@@ -1188,6 +1189,7 @@ window.ech_guardarEdit = async function() {
 };
 function echRenderCards() {
   const h=hoy(), mes=mesPref();
+  ech_avisoVencidos();
   const pend=S.echeqs.items.filter(e=>!e.cobrado);
   const tot=pend.reduce((s,e)=>s+e.monto,0);
   const proy=S.echeqs.saldo-tot;
@@ -1432,7 +1434,9 @@ function renderProv(){
           <div class="sec-title">Registrar pago</div>
           <div class="form-grid">
             <div class="fg"><label id="p-prov-label">Proveedor</label><input type="text" id="p-prov" list="p-dl" onchange="prov_autoPago()"/><div id="p-prov-info" style="font-size:11px;color:#888;margin-top:3px"></div><datalist id="p-dl" class="dl-proveedores"></datalist><datalist id="p-gastos-dl"></datalist></div>
-            <div class="fg"><label>Monto ($)</label><input type="number" id="p-monto" step="0.01"/></div>
+            <div class="fg"><label>Monto ($)</label><input type="number" id="p-monto" step="0.01"/><div id="p-desc-box" style="display:none;font-size:11px;margin-top:4px;padding:6px 8px;background:var(--gray-light);border-radius:4px">
+              Descuento <strong id="p-desc-lbl"></strong>: total factura <input type="number" id="p-desc-total" step="0.01" style="width:110px;padding:3px" oninput="prov_calcDesc()"/> IIBB <input type="number" id="p-desc-iibb" step="0.01" style="width:90px;padding:3px" oninput="prov_calcDesc()"/>
+              <div id="p-desc-res" style="margin-top:3px;color:#555"></div></div></div>
             <div class="fg"><label>Fecha pago</label><input type="date" id="p-fpago"/></div>
             <div class="fg"><label>Fecha vencimiento</label><input type="date" id="p-fvenc"/></div>
             <div class="fg"><label>Forma de pago</label><select id="p-forma" onchange="p_onForma()">
@@ -2167,7 +2171,7 @@ function imp_itemHtml(p){
   return `<div class="${cls}"><div class="item-h"><span class="item-name">${p.concepto}${p.periodo?` <span style="font-size:12px;font-weight:400;color:#888">${fmtP(p.periodo)}</span>`:''}</span><span class="item-amt cv-red">-${fmt(p.monto)}</span></div>
     <div class="item-meta">${p.fvenc?`<span>Vence: ${fmtF(p.fvenc)}</span>`:''}${p.fpago?`<span>Pagado: ${fmtF(p.fpago)}</span>`:''}${p.num?`<span>N°${p.num}</span>`:''}</div>
     ${p.obs?`<div style="font-size:12px;color:#888">${p.obs}</div>`:''}
-    <div class="item-foot">${bdg}<div style="display:flex;gap:6px"><button class="btn-s" onclick="imp_toggle(${p.id})">${p.estado==='pagado'?'↩ Reactivar':'✓ Pagar'}</button>${isAdmin()?`<button class="btn-s btn-del" onclick="imp_del(${p.id})">Eliminar</button>`:''}</div></div></div>`;
+    <div class="item-foot">${bdg}<div style="display:flex;gap:6px"><button class="btn-s" onclick="imp_editar(${p.id})" style="font-size:11px">✏ Editar</button><button class="btn-s" onclick="imp_toggle(${p.id})">${p.estado==='pagado'?'↩ Reactivar':'✓ Pagar'}</button>${isAdmin()?`<button class="btn-s btn-del" onclick="imp_del(${p.id})">Eliminar</button>`:''}</div></div></div>`;
 }
 function imp_renderPend(){const pend=S.impuestos.pagos.filter(p=>p.estado!=='pagado');const el=document.getElementById('imp-list-pend');if(el)el.innerHTML=pend.length?pend.map(imp_itemHtml).join(''):'<div class="empty">Sin pendientes.</div>';}
 function imp_renderHist(){
@@ -5250,7 +5254,22 @@ window.prov_autoPago=function(){
   if(f.formaDef){document.getElementById('p-forma').value=f.formaDef;p_onForma();}
   const dias=parseInt(f.diasPago);const fv=document.getElementById('p-fvenc'),fp=document.getElementById('p-fpago');
   if(dias&&fv&&!fv.value){const d=new Date((fp?.value||hoy())+'T12:00:00');d.setDate(d.getDate()+dias);fv.value=d.toISOString().slice(0,10);}
-  if(info)info.textContent=[f.razonSocial,f.cuit?'CUIT '+f.cuit:'',f.formaDef?'Paga: '+cap(f.formaDef)+(dias?' a '+dias+' días':''):''].filter(Boolean).join(' · ');
+  if(info)info.textContent=[f.razonSocial,f.cuit?'CUIT '+f.cuit:'',f.formaDef?'Paga: '+cap(f.formaDef)+(dias?' a '+dias+' días':''):'',f.saldoFavor?'⚠ Saldo a favor '+fmt(f.saldoFavor)+': descontarlo':''].filter(Boolean).join(' · ');
+  const box=document.getElementById('p-desc-box');
+  if(box){box.style.display=f.descuento?'block':'none';document.getElementById('p-desc-lbl').textContent=f.descuento?f.descuento+'%':'';prov_calcDesc();}
+};
+// Calculadora: (total − IIBB) × (1−d1) × (1−d2)… + IIBB, menos el saldo a favor; deja el resultado en Monto
+window.prov_calcDesc=function(){
+  const f=prov_ficha(document.getElementById('p-prov')?.value);const res=document.getElementById('p-desc-res');
+  if(!f||!f.descuento||!res)return;
+  const tot=parseFloat(document.getElementById('p-desc-total').value)||0,iibb=parseFloat(document.getElementById('p-desc-iibb').value)||0;
+  if(!tot){res.textContent='';return;}
+  const ds=String(f.descuento).split('+').map(x=>parseFloat(String(x).replace(',','.'))).filter(x=>!isNaN(x));
+  let neto=tot-iibb;ds.forEach(d=>neto*=1-d/100);
+  const monto=Math.round((neto+iibb)*100)/100;const saldo=f.saldoFavor||0;
+  const aPagar=Math.round((monto-saldo)*100)/100;
+  res.innerHTML='Con descuento: <strong>'+fmt(monto)+'</strong>'+(saldo?' − saldo a favor '+fmt(saldo)+' = <strong>'+fmt(aPagar)+'</strong>':'')+' (ahorro '+fmt(tot-monto)+')';
+  document.getElementById('p-monto').value=aPagar;
 };
 // IVA: muestra la razón social y el CUIT del proveedor elegido
 window.iva_provInfo=function(){
@@ -5273,6 +5292,57 @@ window.prov_avisarPago=function(id){
   alert('Texto copiado. Abrí el chat "'+f.waChat+'" en WhatsApp, pegalo y adjuntá el comprobante.');
 };
 
+// eCheqs con fecha pasada que siguen sin marcar como cobrados
+window.ech_avisoVencidos=function(){
+  const el=document.getElementById('e-vencidos');if(!el)return;
+  const h=hoy();const v=S.echeqs.items.filter(e=>!e.cobrado&&e.fecha<h);
+  if(!v.length){el.style.display='none';el.innerHTML='';return;}
+  el.style.display='block';
+  el.innerHTML='⚠ '+v.length+' eCheq'+(v.length>1?'s':'')+' con fecha pasada sin marcar como cobrado: '+v.slice(0,6).map(e=>e.beneficiario+' '+fmtF(e.fecha)+' '+fmt(e.monto)).join(' · ')+(v.length>6?' …':'')+
+    ' <button class="btn-s" style="margin-left:8px;font-size:11px" onclick="ech_marcarVencidos()">✓ Marcar como cobrados</button>';
+};
+window.ech_marcarVencidos=async function(){
+  const h=hoy();const v=S.echeqs.items.filter(e=>!e.cobrado&&e.fecha<h);
+  if(!v.length)return;
+  if(!confirm('¿Marcás como cobrados '+v.length+' eCheqs con fecha anterior a hoy? Revisá antes que hayan salido del banco.'))return;
+  try{const snap=await getDoc(doc(db,'gestion','echeqs'));if(snap.exists())S.echeqs=snap.data().value;}catch(e){}
+  S.echeqs.items.forEach(e=>{if(!e.cobrado&&e.fecha<h)e.cobrado=true;});
+  await save('echeqs');echRenderCards();echRender();
+};
+// Editar un impuesto ya cargado
+window.imp_editar=function(id){
+  const p=S.impuestos.pagos.find(x=>x.id===id);if(!p)return;
+  let m=document.getElementById('imp-edit-modal');
+  if(!m){m=document.createElement('div');m.className='modal-overlay';m.id='imp-edit-modal';document.body.appendChild(m);}
+  const esc=v=>String(v??'').replace(/"/g,'&quot;');
+  m.innerHTML=`<div class="modal-box" style="max-width:500px"><div class="modal-title">Editar impuesto <button class="modal-close" onclick="cerrarModal('imp-edit-modal')">✕</button></div>
+    <div class="form-grid">
+      <div class="fg" style="grid-column:1/-1"><label>Concepto</label><input type="text" id="impe-concepto" list="imp-dl" value="${esc(p.concepto)}"/></div>
+      <div class="fg"><label>Monto ($)</label><input type="number" id="impe-monto" step="0.01" value="${esc(p.monto)}"/></div>
+      <div class="fg"><label>Período</label><input type="month" id="impe-periodo" value="${esc(p.periodo)}"/></div>
+      <div class="fg"><label>Vencimiento</label><input type="date" id="impe-fvenc" value="${esc(p.fvenc)}"/></div>
+      <div class="fg"><label>Fecha de pago</label><input type="date" id="impe-fpago" value="${esc(p.fpago)}"/></div>
+      <div class="fg"><label>Estado</label><select id="impe-estado"><option value="pendiente">Pendiente</option><option value="pagado"${p.estado==='pagado'?' selected':''}>Pagado</option></select></div>
+      <div class="fg"><label>N° comprobante</label><input type="text" id="impe-num" value="${esc(p.num)}"/></div>
+      <div class="fg" style="grid-column:1/-1"><label>Observaciones</label><input type="text" id="impe-obs" value="${esc(p.obs)}"/></div>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:4px"><button class="btn-p" style="flex:1" id="impe-btn" onclick="imp_guardarEdit(${id})">Guardar cambios</button><button class="btn-s" onclick="cerrarModal('imp-edit-modal')">Cancelar</button></div></div>`;
+  m.classList.add('open');
+};
+window.imp_guardarEdit=async function(id){
+  const g=k=>document.getElementById('impe-'+k).value;
+  const concepto=g('concepto').trim(),monto=parseFloat(g('monto'));
+  if(!concepto||isNaN(monto)){alert('Completá concepto y monto');return;}
+  const btn=document.getElementById('impe-btn');if(btn){if(btn.disabled)return;btn.disabled=true;}
+  try{
+    try{const snap=await getDoc(doc(db,'gestion','impuestos'));if(snap.exists())S.impuestos=snap.data().value;}catch(e){}
+    const p=S.impuestos.pagos.find(x=>x.id===id);if(!p){alert('No se encontró. Recargá la página.');return;}
+    Object.assign(p,{concepto,monto,periodo:g('periodo'),fvenc:g('fvenc'),fpago:g('fpago'),estado:g('estado'),num:g('num').trim(),obs:g('obs').trim()});
+    if(p.estado==='pagado'&&!p.fpago)p.fpago=hoy();
+    await save('impuestos');imp_dlUpdate();cerrarModal('imp-edit-modal');imp_renderCards();imp_renderPend();imp_renderHist();
+  }finally{if(btn)btn.disabled=false;}
+};
+
 window.cont_delCliente = async function(id) {
   if(!isAdmin()){alert('Solo admin puede eliminar.');return;}
   if(!confirm('¿Eliminás este cliente?'))return;
@@ -5293,7 +5363,7 @@ window.prov_abrirNuevo = function() {
   const tl=document.getElementById('prov-modal-label'); if(tl) tl.textContent='Nuevo proveedor';
   document.getElementById('prov-edit-id').value = '';
   ['prov-nombre','prov-cuit','prov-contacto','prov-tel','prov-email','prov-dir',
-   'prov-banco','prov-nro-cuenta','prov-cbu','prov-alias','prov-cuit-banco','prov-obs','prov-cat-def','prov-forma-def','prov-dias','prov-whatsapp','prov-wa-chat','prov-email-cc'].forEach(id=>{
+   'prov-banco','prov-nro-cuenta','prov-cbu','prov-alias','prov-cuit-banco','prov-obs','prov-cat-def','prov-forma-def','prov-dias','prov-whatsapp','prov-wa-chat','prov-email-cc','prov-desc','prov-saldo'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.value='';
   });
   document.getElementById('prov-tipo-cuenta').value='';
@@ -5325,6 +5395,8 @@ window.prov_abrirEditar = function(id) {
   set('prov-whatsapp',   p.whatsapp);
   set('prov-wa-chat',    p.waChat);
   set('prov-email-cc',   p.emailCc);
+  set('prov-desc',       p.descuento);
+  set('prov-saldo',      p.saldoFavor);
   document.getElementById('prov-modal').classList.add('open');
 };
 
@@ -5352,6 +5424,8 @@ window.prov_guardarModal = async function() {
     whatsapp:   document.getElementById('prov-whatsapp').value.trim(),
     waChat:     document.getElementById('prov-wa-chat').value.trim(),
     emailCc:    document.getElementById('prov-email-cc').value.trim(),
+    descuento:  document.getElementById('prov-desc').value.trim(),
+    saldoFavor: parseFloat(document.getElementById('prov-saldo').value)||0,
   };
   if(editId) {
     const idx = S.contactos.proveedores.findIndex(p=>p.id===parseInt(editId));
@@ -5402,7 +5476,7 @@ function cont_renderProvs() {
   if(!lista.length){el.innerHTML='<div class="empty">'+(buscar?'Sin resultados.':'No hay proveedores. Usá "+ Nuevo proveedor".')+'</div>';return;}
   el.innerHTML = lista.map(p=>{
     const tieneBank = p.cbu||p.alias||p.banco||p.nroCuenta;
-    const tieneDatos = p.cuit||p.contacto||p.tel||p.email||p.whatsapp||p.waChat||p.formaDef;
+    const tieneDatos = p.cuit||p.contacto||p.tel||p.email||p.whatsapp||p.waChat||p.formaDef||p.descuento||p.saldoFavor;
     return `<div class="prov-card">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px">
         <div>
@@ -5422,7 +5496,8 @@ function cont_renderProvs() {
         ${p.email?`<div class="prov-dato"><span class="prov-dato-label">Email</span><span class="prov-dato-val copyable" onclick="copiar('${p.email}','Email')">✉ ${p.email} 📋</span></div>`:''}
         ${(p.whatsapp||p.waChat)?`<div class="prov-dato"><span class="prov-dato-label">WhatsApp</span><span class="prov-dato-val">💬 ${[p.waChat,p.whatsapp].filter(Boolean).join(' · ')}</span></div>`:''}
         ${p.emailCc?`<div class="prov-dato"><span class="prov-dato-label">Mail CC</span><span class="prov-dato-val">✉ ${p.emailCc}</span></div>`:''}
-        ${(p.formaDef||p.catDef)?`<div class="prov-dato"><span class="prov-dato-label">Pago habitual</span><span class="prov-dato-val">${[p.formaDef?cap(p.formaDef):'',p.diasPago?'a '+p.diasPago+' días':'',p.catDef?cap(p.catDef):''].filter(Boolean).join(' · ')}</span></div>`:''}
+        ${(p.formaDef||p.catDef||p.descuento)?`<div class="prov-dato"><span class="prov-dato-label">Pago habitual</span><span class="prov-dato-val">${[p.formaDef?cap(p.formaDef):'',p.diasPago?'a '+p.diasPago+' días':'',p.catDef?cap(p.catDef):'',p.descuento?'desc. '+p.descuento+'%':''].filter(Boolean).join(' · ')}</span></div>`:''}
+        ${p.saldoFavor?`<div class="prov-dato"><span class="prov-dato-label">Saldo a favor</span><span class="prov-dato-val" style="color:#1e8e3e;font-weight:700">${fmt(p.saldoFavor)}</span></div>`:''}
         ${p.dir?`<div class="prov-dato" style="grid-column:1/-1"><span class="prov-dato-label">Dirección</span><span class="prov-dato-val">📍 ${p.dir}</span></div>`:''}
       </div>`:''}
       ${tieneBank?`<div style="margin-top:10px;padding:10px 12px;background:var(--gray-light);border-radius:4px;border-left:3px solid var(--gold)">
@@ -5867,6 +5942,8 @@ document.head.appendChild(tableStyle);
       <div class="fg"><label>Categoría habitual</label><select id="prov-cat-def"><option value="">—</option><option value="mercaderia">Mercadería</option><option value="servicios">Servicios</option><option value="impuestos">Impuestos</option><option value="alquiler">Alquiler</option><option value="sueldos">Sueldos</option><option value="mantenimiento">Mantenimiento</option><option value="otro">Otro</option></select></div>
       <div class="fg"><label>Forma de pago habitual</label><select id="prov-forma-def"><option value="">—</option><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option><option value="cheque">Cheque</option><option value="echeq">Echeq</option><option value="tarjeta">Tarjeta</option><option value="otro">Otro</option></select></div>
       <div class="fg"><label>Días para pagar</label><input type="number" id="prov-dias" placeholder="Ej: 30"/></div>
+      <div class="fg"><label>Descuento (%)</label><input type="text" id="prov-desc" placeholder="Ej: 5 o 6+5+4"/></div>
+      <div class="fg"><label>Saldo a favor ($)</label><input type="number" id="prov-saldo" step="0.01" placeholder="Plata que nos debe el proveedor"/></div>
       <div class="fg"><label>WhatsApp (número)</label><input type="text" id="prov-whatsapp" placeholder="Ej: 11 3371-6396"/></div>
       <div class="fg"><label>Chat de WhatsApp (nombre)</label><input type="text" id="prov-wa-chat" placeholder="Como figura en WhatsApp"/></div>
       <div class="fg"><label>Mail CC</label><input type="text" id="prov-email-cc" placeholder="Copia del mail de pago"/></div>
