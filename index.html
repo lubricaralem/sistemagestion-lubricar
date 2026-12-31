@@ -1409,7 +1409,7 @@ window.c_resumen = function(){
 // ══════════════════════════════════════════════════════════
 // PROVEEDORES
 // ══════════════════════════════════════════════════════════
-function p_dlUpdate(){const ps=[...new Set(S.proveedores.pagos.map(p=>p.proveedor))].sort();const dl=document.getElementById('p-dl');if(dl)dl.innerHTML=ps.map(p=>`<option value="${p}">`).join('');}
+function p_dlUpdate(){cont_dlUpdate();if(window.prov_catCambio)prov_catCambio();}
 function renderProv(){
   const mc=document.getElementById('mod-content');
   mc.innerHTML=`
@@ -1431,7 +1431,7 @@ function renderProv(){
         <div class="section">
           <div class="sec-title">Registrar pago</div>
           <div class="form-grid">
-            <div class="fg"><label>Proveedor</label><input type="text" id="p-prov" list="p-dl"/><datalist id="p-dl" class="dl-proveedores"></datalist></div>
+            <div class="fg"><label id="p-prov-label">Proveedor</label><input type="text" id="p-prov" list="p-dl"/><datalist id="p-dl" class="dl-proveedores"></datalist><datalist id="p-gastos-dl"></datalist></div>
             <div class="fg"><label>Monto ($)</label><input type="number" id="p-monto" step="0.01"/></div>
             <div class="fg"><label>Fecha pago</label><input type="date" id="p-fpago"/></div>
             <div class="fg"><label>Fecha vencimiento</label><input type="date" id="p-fvenc"/></div>
@@ -1441,10 +1441,10 @@ function renderProv(){
               <option value="tarjeta">Tarjeta</option><option value="otro">Otro</option>
             </select></div>
             <div class="fg"><label>N° factura</label><input type="text" id="p-fact"/></div>
-            <div class="fg"><label>Categoría</label><select id="p-cat">
+            <div class="fg"><label>Categoría</label><select id="p-cat" onchange="prov_catCambio()">
               <option value="mercaderia">Mercadería</option><option value="servicios">Servicios</option>
               <option value="impuestos">Impuestos</option><option value="alquiler">Alquiler</option>
-              <option value="sueldos">Sueldos</option><option value="mantenimiento">Mantenimiento</option><option value="otro">Otro</option>
+              <option value="sueldos">Sueldos</option><option value="mantenimiento">Mantenimiento</option><option value="gastos">Gastos</option><option value="otro">Otro</option>
             </select></div>
             <div class="fg"><label>Estado</label><select id="p-est"><option value="pendiente">Pendiente</option><option value="pagado">Pagado</option></select></div>
             <div class="fg" style="grid-column:1/-1"><label>Observaciones</label><input type="text" id="p-obs"/></div>
@@ -5019,7 +5019,9 @@ function cont_dlUpdate() {
   });
   // p-dl (proveedores en pagos)
   const pdl = document.getElementById('p-dl');
-  if(pdl) pdl.innerHTML = prov_options(S.proveedores.pagos.map(p=>p.proveedor));
+  if(pdl) pdl.innerHTML = prov_options(S.proveedores.pagos.filter(p=>p.categoria!=='gastos').map(p=>p.proveedor));
+  const gdl = document.getElementById('p-gastos-dl');
+  if(gdl) gdl.innerHTML = [...new Set(S.proveedores.pagos.filter(p=>p.categoria==='gastos').map(p=>(p.proveedor||'').trim()).filter(Boolean))].sort().map(n=>`<option value="${n.replace(/"/g,'&quot;')}">`).join('');
   // i-dl (clientes en ingresos)
   const idl = document.getElementById('i-dl');
   if(idl) idl.innerHTML = clientes.length ? cli_options() : [...new Set(S.ingresos.items.map(i=>i.origen))].sort().map(n=>`<option value="${n}">`).join('');
@@ -5201,6 +5203,29 @@ window.prov_unificar=async function(fichas,mapa){
   cont_dlUpdate();if(document.getElementById('pv-lista'))cont_renderProvs();
   alert('✅ Listo: '+lista.length+' fichas de proveedores; renombrados '+r.pagos+' pagos, '+r.iva+' facturas de IVA y '+r.echeqs+' eCheqs.');
   return r;
+};
+
+// Gastos (luz, seguros, publicidad…): no son proveedores. Con categoría Gastos el campo pasa a ser el concepto y sugiere gastos anteriores.
+window.prov_catCambio=function(){
+  const g=document.getElementById('p-cat')?.value==='gastos';
+  const i=document.getElementById('p-prov'),l=document.getElementById('p-prov-label');
+  if(i)i.setAttribute('list',g?'p-gastos-dl':'p-dl');
+  if(l)l.textContent=g?'Concepto del gasto':'Proveedor';
+};
+// Pasa a Gastos los pagos con esos nombres y saca sus fichas de proveedores.
+window.prov_pasarAGastos=async function(nombres){
+  if(!isAdmin()){alert('Solo admin.');return;}
+  const set=new Set((nombres||[]).map(n=>cli_norm(n)));
+  for(const k of ['proveedores','contactos']){try{const snap=await getDoc(doc(db,'gestion',k));if(snap.exists())S[k]=snap.data().value;}catch(e){}}
+  const ps=S.proveedores.pagos.filter(p=>set.has(cli_norm(p.proveedor))&&p.categoria!=='gastos');
+  const fs=S.contactos.proveedores.filter(p=>set.has(cli_norm(p.nombre)));
+  if(!confirm('Se pasan a Gastos '+ps.length+' pagos y se sacan '+fs.length+' fichas de proveedores. ¿Seguimos?'))return;
+  ps.forEach(p=>{if(!p.categoriaOriginal)p.categoriaOriginal=p.categoria;p.categoria='gastos';});
+  S.contactos.proveedores=S.contactos.proveedores.filter(p=>!set.has(cli_norm(p.nombre)));
+  await save('proveedores');await save('contactos');
+  cont_dlUpdate();
+  alert('✅ Listo: '+ps.length+' pagos pasados a Gastos; '+fs.length+' fichas sacadas.');
+  return {pagos:ps.length,fichas:fs.length};
 };
 
 window.cont_delCliente = async function(id) {
@@ -5807,7 +5832,7 @@ document.head.appendChild(tableStyle);
       <div class="fg"><label>Categoría</label><select id="ppe-cat">
         <option value="mercaderia">Mercadería</option><option value="servicios">Servicios</option>
         <option value="impuestos">Impuestos</option><option value="alquiler">Alquiler</option>
-        <option value="sueldos">Sueldos</option><option value="mantenimiento">Mantenimiento</option><option value="otro">Otro</option>
+        <option value="sueldos">Sueldos</option><option value="mantenimiento">Mantenimiento</option><option value="gastos">Gastos</option><option value="otro">Otro</option>
       </select></div>
       <div class="fg"><label>Estado</label><select id="ppe-est"><option value="pendiente">Pendiente</option><option value="pagado">Pagado</option></select></div>
       <div class="fg" style="grid-column:1/-1"><label>Observaciones</label><input type="text" id="ppe-obs"/></div>
