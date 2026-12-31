@@ -1579,7 +1579,7 @@ window.p_renderRes=function(){
 // INGRESOS
 // ══════════════════════════════════════════════════════════
 let iTipoAct='transferencia';
-function i_dlUpdate(){const os=[...new Set(S.ingresos.items.map(i=>i.origen))].sort();const cls=S.contactos.clientes.map(c=>c.nombre).sort();const dl=document.getElementById('i-dl');if(dl)dl.innerHTML=(cls.length?cls:os).map(o=>`<option value="${o}">`).join('');const hd=document.getElementById('i-hist-dl');if(hd)hd.innerHTML=os.map(o=>`<option value="${o}">`).join('');}
+function i_dlUpdate(){const os=[...new Set(S.ingresos.items.map(i=>i.origen))].sort();const dl=document.getElementById('i-dl');if(dl)dl.innerHTML=S.contactos.clientes.length?cli_options():os.map(o=>`<option value="${o}">`).join('');const hd=document.getElementById('i-hist-dl');if(hd)hd.innerHTML=os.map(o=>`<option value="${o}">`).join('');}
 function renderIng(){
   const mc=document.getElementById('mod-content');
   mc.innerHTML=`
@@ -1604,7 +1604,7 @@ function renderIng(){
             <button class="tipo-btn" onclick="i_tipo('echeq',this)"><span class="tipo-icon">💻</span>Echeq</button>
           </div>
           <div class="form-grid">
-            <div class="fg"><label>De quién / Origen</label><input type="text" id="i-origen" list="i-dl"/><datalist id="i-dl" class="dl-clientes"></datalist></div>
+            <div class="fg"><label>Cliente (como figura en SaaS)</label><input type="text" id="i-origen" list="i-dl" placeholder="Escribí y elegí de la lista…" autocomplete="off"/><datalist id="i-dl" class="dl-clientes"></datalist></div>
             <div class="fg"><label>Monto ($)</label><input type="number" id="i-monto" step="0.01"/></div>
             <div class="fg"><label>Fecha recepción</label><input type="date" id="i-frec"/></div>
             <div class="fg cond" id="i-campo-cobro"><label id="i-lbl-cobro">Fecha de cobro</label><input type="date" id="i-fcobro"/></div>
@@ -5022,7 +5022,7 @@ function cont_dlUpdate() {
   if(pdl) pdl.innerHTML = [...new Set([...provs, ...S.proveedores.pagos.map(p=>p.proveedor)])].sort().map(n=>`<option value="${n}">`).join('');
   // i-dl (clientes en ingresos)
   const idl = document.getElementById('i-dl');
-  if(idl) idl.innerHTML = (clientes.length ? clientes : [...new Set(S.ingresos.items.map(i=>i.origen))].sort()).map(n=>`<option value="${n}">`).join('');
+  if(idl) idl.innerHTML = clientes.length ? cli_options() : [...new Set(S.ingresos.items.map(i=>i.origen))].sort().map(n=>`<option value="${n}">`).join('');
   // iva proveedores
   const ivdl = document.getElementById('iva-prov-dl');
   if(ivdl) ivdl.innerHTML = [...new Set([...provs, ...S.iva.compras.map(c=>c.proveedor)])].sort().map(n=>`<option value="${n}">`).join('');
@@ -5092,12 +5092,13 @@ function cli_parecidos(a,b){const x=cli_norm(a),y=cli_norm(b);if(!x||!y)return f
 // Devuelve el nombre de cliente a usar, o null si se canceló
 async function cli_resolver(nombre){
   const lista=S.contactos.clientes;
-  const exacto=lista.find(c=>cli_norm(c.nombre)===cli_norm(nombre));
+  const exacto=lista.find(c=>cli_norm(c.nombre)===cli_norm(nombre)||(c.alias||[]).some(a=>cli_norm(a)===cli_norm(nombre)));
   if(exacto) return exacto.nombre;
   const parecido=lista.find(c=>cli_parecidos(c.nombre,nombre));
   if(parecido&&confirm('¿Quisiste decir "'+parecido.nombre+'"?\n\nAceptar: usar "'+parecido.nombre+'"\nCancelar: seguir con "'+nombre+'"')) return parecido.nombre;
   if(!lista.length) return nombre; // todavía no hay lista de clientes: se acepta como antes
-  if(!confirm('"'+nombre+'" no está en la lista de clientes.\n¿Lo agrego como cliente nuevo?')) return null;
+  if(!isAdmin()){alert('"'+nombre+'" no está en la lista de clientes.\n\nElegí el cliente de la lista desplegable. Si es un cliente nuevo, tiene que estar cargado en SaaS y el administrador lo suma a la lista.');return null;}
+  if(!confirm('"'+nombre+'" no está en la lista de clientes.\nSi es un cliente nuevo, conviene escribirlo tal como figura en SaaS.\n\n¿Lo agrego como cliente nuevo?')) return null;
   lista.push({id:Date.now(),nombre:nombre.toUpperCase()});
   lista.sort((a,b)=>a.nombre.localeCompare(b.nombre));
   await save('contactos'); cont_dlUpdate();
@@ -5110,7 +5111,7 @@ function cli_grupos(){
   const raiz=n=>padre[n]===n?n:(padre[n]=raiz(padre[n]));
   for(let i=0;i<nombres.length;i++)for(let j=i+1;j<nombres.length;j++)if(cli_parecidos(nombres[i],nombres[j]))padre[raiz(nombres[i])]=raiz(nombres[j]);
   const g={};nombres.forEach(n=>{(g[raiz(n)]=g[raiz(n)]||[]).push(n);});
-  return Object.values(g).map(ns=>{ns.sort((a,b)=>cnt[b]-cnt[a]||b.length-a.length);const enLista=S.contactos.clientes.find(c=>ns.some(n=>cli_norm(n)===cli_norm(c.nombre)));return {nombres:ns.map(n=>({n,c:cnt[n]})),final:(enLista?enLista.nombre:ns[0]).toUpperCase()};}).sort((a,b)=>b.nombres.length-a.nombres.length||a.final.localeCompare(b.final));
+  return Object.values(g).map(ns=>{ns.sort((a,b)=>cnt[b]-cnt[a]||b.length-a.length);const enLista=S.contactos.clientes.find(c=>ns.some(n=>cli_norm(n)===cli_norm(c.nombre)));const alias=S.contactos.clientes.find(c=>ns.some(n=>(c.alias||[]).some(a=>cli_norm(a)===cli_norm(n))));return {nombres:ns.map(n=>({n,c:cnt[n]})),final:(enLista||alias)?(enLista||alias).nombre:ns[0].toUpperCase()};}).sort((a,b)=>b.nombres.length-a.nombres.length||a.final.localeCompare(b.final));
 }
 function cli_renderUnificar(){
   const el=document.getElementById('cl-unif');if(!el)return;
@@ -5119,12 +5120,13 @@ function cli_renderUnificar(){
   const sinLista=gs.filter(g=>g.nombres.length>1||!S.contactos.clientes.some(c=>cli_norm(c.nombre)===cli_norm(g.final))||g.nombres.some(x=>x.n!==g.final));
   if(!sinLista.length){el.innerHTML='<div class="empty">Todos los nombres de Ingresos ya coinciden con la lista de clientes.</div>';return;}
   el.innerHTML=`<p style="font-size:13px;margin:0 0 10px">Estos son los nombres usados en Ingresos. Los que parecen el mismo cliente aparecen juntos. Corregí el <b>nombre final</b> si hace falta y tocá <b>Unificar</b>: se renombran los ingresos y el nombre final queda en la lista de clientes.</p>
-  <table><thead><tr><th>Nombres usados (cantidad de ingresos)</th><th>Nombre final</th></tr></thead><tbody>${sinLista.map(g=>{const i=gs.indexOf(g);return `<tr><td>${g.nombres.map(x=>`${x.n} <span style="color:#888">(${x.c})</span>`).join('<br>')}</td><td><input type="text" id="cl-unif-${i}" value="${g.final.replace(/"/g,'&quot;')}" style="width:100%"/></td></tr>`;}).join('')}</tbody></table>
+  <table><thead><tr><th>Nombres usados (cantidad de ingresos)</th><th>Nombre final</th></tr></thead><tbody>${sinLista.map(g=>{const i=gs.indexOf(g);return `<tr><td>${g.nombres.map(x=>`${x.n} <span style="color:#888">(${x.c})</span>`).join('<br>')}</td><td><input type="text" id="cl-unif-${i}" list="cl-unif-dl" value="${g.final.replace(/"/g,'&quot;')}" style="width:100%"/></td></tr>`;}).join('')}</tbody></table>
+  <datalist id="cl-unif-dl">${cli_options()}</datalist>
   <div style="margin-top:10px"><button class="btn-p" onclick="cli_guardarUnificacion()">Unificar</button></div>`;
 }
 window.cli_guardarUnificacion=async function(){
   const gs=window.__cliGrupos||[];const mapa={};const finales=new Set();
-  gs.forEach((g,i)=>{const inp=document.getElementById('cl-unif-'+i);if(!inp)return;const f=inp.value.trim().toUpperCase();if(!f)return;finales.add(f);g.nombres.forEach(x=>{if(x.n!==f)mapa[x.n]=f;});});
+  gs.forEach((g,i)=>{const inp=document.getElementById('cl-unif-'+i);if(!inp)return;const f=inp.value.trim();if(!f)return;finales.add(f);g.nombres.forEach(x=>{if(x.n!==f)mapa[x.n]=f;});});
   const cambios=S.ingresos.items.filter(it=>mapa[(it.origen||'').trim()]).length;
   if(!confirm('Se van a renombrar '+cambios+' ingresos y la lista de clientes va a quedar con '+finales.size+' nombres de estos grupos. ¿Seguimos?'))return;
   try{const snap=await getDoc(doc(db,'gestion','ingresos'));if(snap.exists())S.ingresos=snap.data().value;}catch(e){}
@@ -5137,6 +5139,28 @@ window.cli_guardarUnificacion=async function(){
   alert('✅ Listo: '+cambios+' ingresos renombrados.');
 };
 window.cli_renderUnificar=cli_renderUnificar;
+
+// Opciones del desplegable: nombre de SaaS, con los nombres viejos (alias) como ayuda para buscar
+function cli_options(){return [...S.contactos.clientes].sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(c=>{const et=[c.cuit,...(c.alias||[])].filter(Boolean).join(' · ');return `<option value="${c.nombre.replace(/"/g,'&quot;')}"${et?` label="${et.replace(/"/g,'&quot;')}"`:''}>`;}).join('');}
+// Importa la lista de clientes de SaaS y renombra los ingresos según un mapa {nombre viejo: nombre de SaaS}.
+// lista: [{nombre,cuit}] o [[idSaas,nombre,cuit]]. Guarda el nombre viejo de cada ingreso en origenOriginal.
+window.cli_importarSaas=async function(lista,mapa){
+  if(!isAdmin()){alert('Solo admin.');return;}
+  mapa=mapa||{};
+  const nuevos=lista.map(x=>Array.isArray(x)?{idSaas:x[0],nombre:String(x[1]).trim(),cuit:(x[2]||'').trim()}:{nombre:String(x.nombre).trim(),cuit:(x.cuit||'').trim()}).filter(x=>x.nombre);
+  const cambios=S.ingresos.items.filter(it=>mapa[(it.origen||'').trim()]&&mapa[(it.origen||'').trim()]!==it.origen).length;
+  if(!confirm('Se van a cargar '+nuevos.length+' clientes de SaaS y renombrar '+cambios+' ingresos. ¿Seguimos?'))return;
+  const porNombre={};S.contactos.clientes.forEach(c=>porNombre[cli_norm(c.nombre)]=c);
+  nuevos.forEach((n,i)=>{const k=cli_norm(n.nombre);const c=porNombre[k];if(c){if(n.cuit)c.cuit=n.cuit;if(n.idSaas)c.idSaas=n.idSaas;}else{const nc={id:Date.now()+i,nombre:n.nombre,cuit:n.cuit,idSaas:n.idSaas,alias:[]};S.contactos.clientes.push(nc);porNombre[k]=nc;}});
+  Object.entries(mapa).forEach(([viejo,nuevo])=>{const c=porNombre[cli_norm(nuevo)];if(c&&cli_norm(viejo)!==cli_norm(c.nombre)){c.alias=c.alias||[];if(!c.alias.some(a=>cli_norm(a)===cli_norm(viejo)))c.alias.push(viejo);}});
+  S.contactos.clientes.sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  try{const snap=await getDoc(doc(db,'gestion','ingresos'));if(snap.exists())S.ingresos=snap.data().value;}catch(e){}
+  let n=0;S.ingresos.items.forEach(it=>{const o=(it.origen||'').trim();const nuevo=mapa[o];if(nuevo&&nuevo!==it.origen){if(!it.origenOriginal)it.origenOriginal=it.origen;it.origen=nuevo;n++;}});
+  await save('contactos');await save('ingresos');
+  cont_renderClientes();cont_dlUpdate();cli_renderUnificar();
+  alert('✅ Listo: '+nuevos.length+' clientes en la lista y '+n+' ingresos renombrados.');
+  return {clientes:S.contactos.clientes.length,renombrados:n};
+};
 
 window.cont_delCliente = async function(id) {
   if(!isAdmin()){alert('Solo admin puede eliminar.');return;}
@@ -5229,13 +5253,13 @@ function copiar(txt, label) {
 function cont_renderClientes() {
   const buscar = (document.getElementById('cl-buscar')?.value||'').toLowerCase();
   let lista = S.contactos.clientes;
-  if(buscar) lista = lista.filter(c=>c.nombre.toLowerCase().includes(buscar));
+  if(buscar) lista = lista.filter(c=>[c.nombre,c.cuit,...(c.alias||[])].filter(Boolean).join(' ').toLowerCase().includes(buscar));
   const bd = document.getElementById('cl-badge'); if(bd) bd.textContent = S.contactos.clientes.length;
   const el = document.getElementById('cl-lista');if(!el)return;
   if(!lista.length){el.innerHTML='<div class="empty">'+(buscar?'Sin resultados.':'No hay clientes. Agregá uno arriba.')+'</div>';return;}
   el.innerHTML = lista.map(c=>`
     <div class="item" style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px">
-      <span style="font-weight:600;font-size:14px">👤 ${c.nombre}</span>
+      <span style="font-weight:600;font-size:14px">👤 ${c.nombre}${c.cuit?` <span style="font-weight:400;color:#888;font-size:12px">CUIT ${c.cuit}</span>`:''}${(c.alias||[]).length?`<br><span style="font-weight:400;color:#888;font-size:12px">También escrito: ${c.alias.join(', ')}</span>`:''}</span>
       ${isAdmin()?`<button class="btn-s btn-del" onclick="cont_delCliente(${c.id})">Eliminar</button>`:''}
     </div>`).join('');
 }
