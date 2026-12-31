@@ -1431,7 +1431,7 @@ function renderProv(){
         <div class="section">
           <div class="sec-title">Registrar pago</div>
           <div class="form-grid">
-            <div class="fg"><label id="p-prov-label">Proveedor</label><input type="text" id="p-prov" list="p-dl"/><datalist id="p-dl" class="dl-proveedores"></datalist><datalist id="p-gastos-dl"></datalist></div>
+            <div class="fg"><label id="p-prov-label">Proveedor</label><input type="text" id="p-prov" list="p-dl" onchange="prov_autoPago()"/><div id="p-prov-info" style="font-size:11px;color:#888;margin-top:3px"></div><datalist id="p-dl" class="dl-proveedores"></datalist><datalist id="p-gastos-dl"></datalist></div>
             <div class="fg"><label>Monto ($)</label><input type="number" id="p-monto" step="0.01"/></div>
             <div class="fg"><label>Fecha pago</label><input type="date" id="p-fpago"/></div>
             <div class="fg"><label>Fecha vencimiento</label><input type="date" id="p-fvenc"/></div>
@@ -1504,6 +1504,7 @@ window.p_guardar=async function(){
   S.proveedores.pagos.push({id:Date.now(),proveedor:prov,monto,fechaPago:fp,fechaVenc:document.getElementById('p-fvenc').value,forma,factura:document.getElementById('p-fact').value.trim(),categoria:document.getElementById('p-cat').value,estado:document.getElementById('p-est').value,obs:document.getElementById('p-obs').value.trim()});
   await save('proveedores'); p_dlUpdate();
   ['p-prov','p-monto','p-fvenc','p-fact','p-obs','p-ech-fecha','p-ech-num'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  const pinfo=document.getElementById('p-prov-info');if(pinfo)pinfo.textContent='';
   document.getElementById('p-echeq-box').classList.remove('vis');
   document.getElementById('p-forma').value='transferencia';
   p_renderCards(); p_renderPend(); p_renderHist();
@@ -1537,6 +1538,7 @@ function p_itemHtml(p){
     ${p.obs?`<div style="font-size:12px;color:#888">${p.obs}</div>`:''}
     <div class="item-foot">${bdg}${p.forma==='echeq'?'<span class="badge b-teal">Echeq</span>':''}
       <div style="display:flex;gap:6px">
+        ${prov_ficha(p.proveedor)&&(()=>{const f=prov_ficha(p.proveedor);return f.whatsapp||f.tel||f.waChat||f.email;})()?`<button class="btn-s" onclick="prov_avisarPago(${p.id})" style="font-size:11px" title="Mandar el aviso de pago al proveedor">📤 Avisar</button>`:''}
         <button class="btn-s" onclick="ppe_abrir(${p.id})" style="font-size:11px">✏ Editar</button>
         <button class="btn-s" onclick="p_toggle(${p.id})">${p.estado==='pagado'?'↩ Reactivar':'✓ Pagado'}</button>
         ${isAdmin()?`<button class="btn-s btn-del" onclick="p_del(${p.id})">Eliminar</button>`:''}
@@ -1805,7 +1807,7 @@ function renderIva(){
           <div class="sec-title">Cargar factura de compra</div>
           <div class="form-grid">
             <div class="fg"><label>Fecha</label><input type="date" id="iv-c-fecha"/></div>
-            <div class="fg"><label>Proveedor</label><input type="text" id="iv-c-prov" list="iva-prov-dl"/><datalist id="iva-prov-dl" class="dl-proveedores"></datalist></div>
+            <div class="fg"><label>Proveedor</label><input type="text" id="iv-c-prov" list="iva-prov-dl" oninput="iva_provInfo()"/><div id="iv-c-prov-info" style="font-size:11px;color:#888;margin-top:3px"></div><datalist id="iva-prov-dl" class="dl-proveedores"></datalist></div>
             <div class="fg"><label>N° factura</label><input type="text" id="iv-c-num"/></div>
             <div class="fg"><label>Monto total ($)</label><input type="number" id="iv-c-monto" step="0.01" oninput="iva_calcC()"/></div>
             <div class="fg"><label>IVA ($)</label><input type="number" id="iv-c-iva" step="0.01"/></div>
@@ -1854,9 +1856,13 @@ window.iva_guardarC=async function(){
   const normN=n=>(n||'').replace(/\D/g,'').replace(/^0+/,'');
   const dupC=S.iva.compras.find(c=>(c.proveedor||'').trim().toUpperCase()===prov.toUpperCase()&&((numC&&normN(c.numero)===normN(numC))||(!numC&&c.fecha===fecha&&c.monto===monto)));
   if(dupC&&!confirm('Ya está cargada una factura de '+prov+(numC?' N° '+numC:'')+' del '+dupC.fecha+' por '+fmt(dupC.monto)+'. ¿La cargás igual?'))return;
-  S.iva.compras.push({id:Date.now(),fecha,proveedor:prov,numero:document.getElementById('iv-c-num').value.trim(),monto,iva});
+  const fichaC=prov_ficha(prov);
+  const compraN={id:Date.now(),fecha,proveedor:fichaC?fichaC.nombre:prov,numero:document.getElementById('iv-c-num').value.trim(),monto,iva};
+  if(fichaC&&fichaC.cuit)compraN.cuit=fichaC.cuit;
+  S.iva.compras.push(compraN);
   S.iva.compras.sort((a,b)=>b.fecha.localeCompare(a.fecha));await safeSaveArray('iva','compras',S.iva.compras);iva_dlUpdate();
   ['iv-c-monto','iv-c-iva','iv-c-num','iv-c-prov'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  const ivinfo=document.getElementById('iv-c-prov-info');if(ivinfo)ivinfo.textContent='';
   iva_renderC(); iva_renderRes();
 };
 window.iva_delV=async function(id){if(!isAdmin()){alert('Solo el admin puede eliminar.');return;}if(!confirm('¿Eliminás?'))return;S.iva.ventas=S.iva.ventas.filter(v=>v.id!==id);await safeSaveArray('iva','ventas',S.iva.ventas);iva_renderV();iva_renderRes();};
@@ -1883,7 +1889,7 @@ function iva_renderC(){
   const bd=document.getElementById('iva-c-badge');if(bd)bd.textContent=compras.length;
   const el=document.getElementById('iva-c-list');if(!el)return;
   if(!compras.length){el.innerHTML='<div class="empty">Sin compras.</div>';return;}
-  el.innerHTML=`<table class="iva-tabla"><thead><tr><th>Fecha</th><th>Proveedor</th><th>N° Factura</th><th style="text-align:right">Monto</th><th style="text-align:right">IVA</th><th></th></tr></thead><tbody>${compras.map(c=>`<tr><td>${fmtF(c.fecha)}</td><td style="font-weight:700">${c.proveedor}</td><td style="font-size:11px;color:#aaa">${c.numero||''}</td><td style="text-align:right">${fmt(c.monto)}</td><td style="text-align:right;color:#d93025">${fmt(c.iva)}</td><td style="display:flex;gap:4px"><button class="btn-s" onclick="iva_editarC(${c.id})" style="font-size:11px">✏</button>${isAdmin()?`<button class="btn-s btn-del" onclick="iva_delC(${c.id})" style="font-size:11px">✕</button>`:''}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">Total</td><td style="text-align:right">${fmt(compras.reduce((s,c)=>s+c.monto,0))}</td><td style="text-align:right;color:#d93025">${fmt(compras.reduce((s,c)=>s+c.iva,0))}</td><td></td></tr></tfoot></table>`;
+  el.innerHTML=`<table class="iva-tabla"><thead><tr><th>Fecha</th><th>Proveedor</th><th>N° Factura</th><th style="text-align:right">Monto</th><th style="text-align:right">IVA</th><th></th></tr></thead><tbody>${compras.map(c=>`<tr><td>${fmtF(c.fecha)}</td><td style="font-weight:700">${c.proveedor}${(c.cuit||prov_ficha(c.proveedor)?.cuit)?`<div style="font-size:10px;color:#aaa;font-weight:400">CUIT ${c.cuit||prov_ficha(c.proveedor).cuit}</div>`:''}</td><td style="font-size:11px;color:#aaa">${c.numero||''}</td><td style="text-align:right">${fmt(c.monto)}</td><td style="text-align:right;color:#d93025">${fmt(c.iva)}</td><td style="display:flex;gap:4px"><button class="btn-s" onclick="iva_editarC(${c.id})" style="font-size:11px">✏</button>${isAdmin()?`<button class="btn-s btn-del" onclick="iva_delC(${c.id})" style="font-size:11px">✕</button>`:''}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">Total</td><td style="text-align:right">${fmt(compras.reduce((s,c)=>s+c.monto,0))}</td><td style="text-align:right;color:#d93025">${fmt(compras.reduce((s,c)=>s+c.iva,0))}</td><td></td></tr></tfoot></table>`;
 }
 window.iva_renderRes=function(){
   const mes=document.getElementById('iva-mes-res')?.value||mesPref();
@@ -5228,6 +5234,45 @@ window.prov_pasarAGastos=async function(nombres){
   return {pagos:ps.length,fichas:fs.length};
 };
 
+// Ficha de proveedor por nombre o por un nombre anterior
+function prov_ficha(n){
+  const k=cli_norm(n||'');if(!k)return null;
+  return S.contactos.proveedores.find(f=>cli_norm(f.nombre)===k||(f.nombresViejos||[]).some(a=>cli_norm(a)===k))||null;
+}
+window.prov_ficha=prov_ficha;
+// Al elegir el proveedor en Registrar pago: completa categoría, forma de pago y vencimiento habituales
+window.prov_autoPago=function(){
+  const inp=document.getElementById('p-prov'),info=document.getElementById('p-prov-info');
+  const f=prov_ficha(inp?.value);
+  if(!f){if(info)info.textContent='';return;}
+  if(inp.value!==f.nombre)inp.value=f.nombre;
+  if(f.catDef){document.getElementById('p-cat').value=f.catDef;prov_catCambio();}
+  if(f.formaDef){document.getElementById('p-forma').value=f.formaDef;p_onForma();}
+  const dias=parseInt(f.diasPago);const fv=document.getElementById('p-fvenc'),fp=document.getElementById('p-fpago');
+  if(dias&&fv&&!fv.value){const d=new Date((fp?.value||hoy())+'T12:00:00');d.setDate(d.getDate()+dias);fv.value=d.toISOString().slice(0,10);}
+  if(info)info.textContent=[f.razonSocial,f.cuit?'CUIT '+f.cuit:'',f.formaDef?'Paga: '+cap(f.formaDef)+(dias?' a '+dias+' días':''):''].filter(Boolean).join(' · ');
+};
+// IVA: muestra la razón social y el CUIT del proveedor elegido
+window.iva_provInfo=function(){
+  const f=prov_ficha(document.getElementById('iv-c-prov')?.value);const el=document.getElementById('iv-c-prov-info');
+  if(el)el.textContent=f?[f.razonSocial,f.cuit?'CUIT '+f.cuit:'Sin CUIT en la ficha'].filter(Boolean).join(' · '):'';
+};
+// Aviso de pago: abre WhatsApp o el mail con el texto listo; el comprobante se adjunta a mano
+window.prov_avisarPago=function(id){
+  const p=S.proveedores.pagos.find(x=>x.id===id);if(!p)return;
+  const f=prov_ficha(p.proveedor);if(!f)return;
+  const txt='Hola, enviamos resumen de pago y comprobante. '+(p.factura?'Factura '+p.factura+'. ':'')+'Monto: '+fmt(p.monto)+' ('+cap(p.forma)+', '+fmtF(p.fechaPago)+').';
+  const num=(f.whatsapp||f.tel||'').replace(/\D/g,'');
+  const usaMail=f.email&&(!num&&!f.waChat||confirm('¿Lo mandás por mail a '+f.email+'? (Cancelar = WhatsApp)'));
+  if(usaMail){
+    const q='subject='+encodeURIComponent('PAGO'+(p.factura?' FACTURA N° '+p.factura:''))+'&body='+encodeURIComponent(txt)+(f.emailCc?'&cc='+encodeURIComponent(f.emailCc):'');
+    window.open('mailto:'+f.email+'?'+q,'_blank');return;
+  }
+  if(num){const n=num.startsWith('54')?num:'549'+num.replace(/^0/,'');window.open('https://wa.me/'+n+'?text='+encodeURIComponent(txt),'_blank');return;}
+  navigator.clipboard?.writeText(txt).catch(()=>{});
+  alert('Texto copiado. Abrí el chat "'+f.waChat+'" en WhatsApp, pegalo y adjuntá el comprobante.');
+};
+
 window.cont_delCliente = async function(id) {
   if(!isAdmin()){alert('Solo admin puede eliminar.');return;}
   if(!confirm('¿Eliminás este cliente?'))return;
@@ -5248,7 +5293,7 @@ window.prov_abrirNuevo = function() {
   const tl=document.getElementById('prov-modal-label'); if(tl) tl.textContent='Nuevo proveedor';
   document.getElementById('prov-edit-id').value = '';
   ['prov-nombre','prov-cuit','prov-contacto','prov-tel','prov-email','prov-dir',
-   'prov-banco','prov-nro-cuenta','prov-cbu','prov-alias','prov-cuit-banco','prov-obs'].forEach(id=>{
+   'prov-banco','prov-nro-cuenta','prov-cbu','prov-alias','prov-cuit-banco','prov-obs','prov-cat-def','prov-forma-def','prov-dias','prov-whatsapp','prov-wa-chat','prov-email-cc'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.value='';
   });
   document.getElementById('prov-tipo-cuenta').value='';
@@ -5274,6 +5319,12 @@ window.prov_abrirEditar = function(id) {
   set('prov-alias',      p.alias);
   set('prov-cuit-banco', p.cuitBanco);
   set('prov-obs',        p.obs);
+  set('prov-cat-def',    p.catDef);
+  set('prov-forma-def',  p.formaDef);
+  set('prov-dias',       p.diasPago);
+  set('prov-whatsapp',   p.whatsapp);
+  set('prov-wa-chat',    p.waChat);
+  set('prov-email-cc',   p.emailCc);
   document.getElementById('prov-modal').classList.add('open');
 };
 
@@ -5295,6 +5346,12 @@ window.prov_guardarModal = async function() {
     alias:      document.getElementById('prov-alias').value.trim(),
     cuitBanco:  document.getElementById('prov-cuit-banco').value.trim(),
     obs:        document.getElementById('prov-obs').value.trim(),
+    catDef:     document.getElementById('prov-cat-def').value,
+    formaDef:   document.getElementById('prov-forma-def').value,
+    diasPago:   document.getElementById('prov-dias').value.trim(),
+    whatsapp:   document.getElementById('prov-whatsapp').value.trim(),
+    waChat:     document.getElementById('prov-wa-chat').value.trim(),
+    emailCc:    document.getElementById('prov-email-cc').value.trim(),
   };
   if(editId) {
     const idx = S.contactos.proveedores.findIndex(p=>p.id===parseInt(editId));
@@ -5345,7 +5402,7 @@ function cont_renderProvs() {
   if(!lista.length){el.innerHTML='<div class="empty">'+(buscar?'Sin resultados.':'No hay proveedores. Usá "+ Nuevo proveedor".')+'</div>';return;}
   el.innerHTML = lista.map(p=>{
     const tieneBank = p.cbu||p.alias||p.banco||p.nroCuenta;
-    const tieneDatos = p.cuit||p.contacto||p.tel||p.email;
+    const tieneDatos = p.cuit||p.contacto||p.tel||p.email||p.whatsapp||p.waChat||p.formaDef;
     return `<div class="prov-card">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px">
         <div>
@@ -5363,6 +5420,9 @@ function cont_renderProvs() {
         ${p.contacto?`<div class="prov-dato"><span class="prov-dato-label">Contacto</span><span class="prov-dato-val">👤 ${p.contacto}</span></div>`:''}
         ${p.tel?`<div class="prov-dato"><span class="prov-dato-label">Teléfono</span><span class="prov-dato-val copyable" onclick="copiar('${p.tel}','Teléfono')">📞 ${p.tel} 📋</span></div>`:''}
         ${p.email?`<div class="prov-dato"><span class="prov-dato-label">Email</span><span class="prov-dato-val copyable" onclick="copiar('${p.email}','Email')">✉ ${p.email} 📋</span></div>`:''}
+        ${(p.whatsapp||p.waChat)?`<div class="prov-dato"><span class="prov-dato-label">WhatsApp</span><span class="prov-dato-val">💬 ${[p.waChat,p.whatsapp].filter(Boolean).join(' · ')}</span></div>`:''}
+        ${p.emailCc?`<div class="prov-dato"><span class="prov-dato-label">Mail CC</span><span class="prov-dato-val">✉ ${p.emailCc}</span></div>`:''}
+        ${(p.formaDef||p.catDef)?`<div class="prov-dato"><span class="prov-dato-label">Pago habitual</span><span class="prov-dato-val">${[p.formaDef?cap(p.formaDef):'',p.diasPago?'a '+p.diasPago+' días':'',p.catDef?cap(p.catDef):''].filter(Boolean).join(' · ')}</span></div>`:''}
         ${p.dir?`<div class="prov-dato" style="grid-column:1/-1"><span class="prov-dato-label">Dirección</span><span class="prov-dato-val">📍 ${p.dir}</span></div>`:''}
       </div>`:''}
       ${tieneBank?`<div style="margin-top:10px;padding:10px 12px;background:var(--gray-light);border-radius:4px;border-left:3px solid var(--gold)">
@@ -5802,6 +5862,14 @@ document.head.appendChild(tableStyle);
       <div class="fg"><label>CBU</label><input type="text" id="prov-cbu" placeholder="22 dígitos"/></div>
       <div class="fg"><label>Alias</label><input type="text" id="prov-alias" placeholder="Ej: PERRO.GATO.CASA"/></div>
       <div class="fg"><label>CUIL/CUIT titular</label><input type="text" id="prov-cuit-banco" placeholder="Si difiere del CUIT"/></div>
+    </div>
+    <div class="form-grid" style="margin-bottom:16px">
+      <div class="fg"><label>Categoría habitual</label><select id="prov-cat-def"><option value="">—</option><option value="mercaderia">Mercadería</option><option value="servicios">Servicios</option><option value="impuestos">Impuestos</option><option value="alquiler">Alquiler</option><option value="sueldos">Sueldos</option><option value="mantenimiento">Mantenimiento</option><option value="otro">Otro</option></select></div>
+      <div class="fg"><label>Forma de pago habitual</label><select id="prov-forma-def"><option value="">—</option><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option><option value="cheque">Cheque</option><option value="echeq">Echeq</option><option value="tarjeta">Tarjeta</option><option value="otro">Otro</option></select></div>
+      <div class="fg"><label>Días para pagar</label><input type="number" id="prov-dias" placeholder="Ej: 30"/></div>
+      <div class="fg"><label>WhatsApp (número)</label><input type="text" id="prov-whatsapp" placeholder="Ej: 11 3371-6396"/></div>
+      <div class="fg"><label>Chat de WhatsApp (nombre)</label><input type="text" id="prov-wa-chat" placeholder="Como figura en WhatsApp"/></div>
+      <div class="fg"><label>Mail CC</label><input type="text" id="prov-email-cc" placeholder="Copia del mail de pago"/></div>
     </div>
     <div class="fg" style="margin-bottom:16px"><label>Observaciones</label>
       <textarea id="prov-obs" rows="2" style="width:100%;padding:8px 10px;border:1px solid var(--gray-mid);border-radius:3px;font-size:13px;font-family:Inter,sans-serif;resize:vertical"></textarea>
