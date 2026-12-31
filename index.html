@@ -1561,7 +1561,7 @@ window.p_renderRes=function(){
 // INGRESOS
 // ══════════════════════════════════════════════════════════
 let iTipoAct='transferencia';
-function i_dlUpdate(){const os=[...new Set(S.ingresos.items.map(i=>i.origen))].sort();const dl=document.getElementById('i-dl');if(dl)dl.innerHTML=os.map(o=>`<option value="${o}">`).join('');const hd=document.getElementById('i-hist-dl');if(hd)hd.innerHTML=os.map(o=>`<option value="${o}">`).join('');}
+function i_dlUpdate(){const os=[...new Set(S.ingresos.items.map(i=>i.origen))].sort();const cls=S.contactos.clientes.map(c=>c.nombre).sort();const dl=document.getElementById('i-dl');if(dl)dl.innerHTML=(cls.length?cls:os).map(o=>`<option value="${o}">`).join('');const hd=document.getElementById('i-hist-dl');if(hd)hd.innerHTML=os.map(o=>`<option value="${o}">`).join('');}
 function renderIng(){
   const mc=document.getElementById('mod-content');
   mc.innerHTML=`
@@ -1642,7 +1642,8 @@ window.i_tipo=function(t,btn){
 window.i_guardar=async function(){
   const origen=document.getElementById('i-origen').value.trim(),monto=parseFloat(document.getElementById('i-monto').value),fr=document.getElementById('i-frec').value;
   if(!origen||isNaN(monto)||!fr){alert('Completá origen, monto y fecha');return;}
-  const nuevoItem={id:Date.now(),tipo:iTipoAct,origen,monto,fechaRec:fr,fechaCobro:document.getElementById('i-fcobro').value,numero:document.getElementById('i-num').value.trim(),banco:document.getElementById('i-banco').value.trim(),concepto:document.getElementById('i-conc').value.trim(),estado:document.getElementById('i-estado').value};
+  const origenOk=await cli_resolver(origen); if(!origenOk) return;
+  const nuevoItem={id:Date.now(),tipo:iTipoAct,origen:origenOk,monto,fechaRec:fr,fechaCobro:document.getElementById('i-fcobro').value,numero:document.getElementById('i-num').value.trim(),banco:document.getElementById('i-banco').value.trim(),concepto:document.getElementById('i-conc').value.trim(),estado:document.getElementById('i-estado').value};
   // Recargar desde Firestore antes de agregar para no pisar cambios de otra sesión
   try {
     const snap = await getDoc(doc(db,'gestion','ingresos'));
@@ -4992,7 +4993,7 @@ function cont_dlUpdate() {
   if(pdl) pdl.innerHTML = [...new Set([...provs, ...S.proveedores.pagos.map(p=>p.proveedor)])].sort().map(n=>`<option value="${n}">`).join('');
   // i-dl (clientes en ingresos)
   const idl = document.getElementById('i-dl');
-  if(idl) idl.innerHTML = [...new Set([...clientes, ...S.ingresos.items.map(i=>i.origen)])].sort().map(n=>`<option value="${n}">`).join('');
+  if(idl) idl.innerHTML = (clientes.length ? clientes : [...new Set(S.ingresos.items.map(i=>i.origen))].sort()).map(n=>`<option value="${n}">`).join('');
   // iva proveedores
   const ivdl = document.getElementById('iva-prov-dl');
   if(ivdl) ivdl.innerHTML = [...new Set([...provs, ...S.iva.compras.map(c=>c.proveedor)])].sort().map(n=>`<option value="${n}">`).join('');
@@ -5021,6 +5022,10 @@ function renderContactos() {
           </div>
           <div id="cl-lista"></div>
         </div>
+        <div class="section" id="cl-unif-sec">
+          <div class="sec-title">Unificar nombres de clientes en Ingresos</div>
+          <div id="cl-unif"></div>
+        </div>
       </div>
       <div id="cont-provs" class="panel">
         <div class="section">
@@ -5035,6 +5040,7 @@ function renderContactos() {
     </div>`;
   cont_renderClientes();
   cont_renderProvs();
+  cli_renderUnificar();
 }
 
 window.cont_agregarCliente = async function() {
@@ -5047,6 +5053,61 @@ window.cont_agregarCliente = async function() {
   document.getElementById('cl-nuevo-nombre').value='';
   cont_renderClientes(); cont_dlUpdate();
 };
+
+
+// ── Lista unificada de clientes ───────────────────────────
+function cli_norm(n){return (n||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9ñ]/g,'');}
+function cli_dist(a,b){const m=a.length,n=b.length;if(Math.abs(m-n)>2)return 9;const d=Array.from({length:m+1},(_,i)=>[i]);for(let j=1;j<=n;j++)d[0][j]=j;for(let i=1;i<=m;i++)for(let j=1;j<=n;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[m][n];}
+// ¿Son probablemente el mismo cliente? (mismo nombre sin puntos ni espacios, 1-2 letras de diferencia, o uno es el comienzo del otro)
+function cli_parecidos(a,b){const x=cli_norm(a),y=cli_norm(b);if(!x||!y)return false;if(x===y)return true;const L=Math.min(x.length,y.length);if(L>=5&&(x.startsWith(y)||y.startsWith(x)))return true;if(L>=5&&cli_dist(x,y)<=(L>=8?2:1))return true;return false;}
+// Devuelve el nombre de cliente a usar, o null si se canceló
+async function cli_resolver(nombre){
+  const lista=S.contactos.clientes;
+  const exacto=lista.find(c=>cli_norm(c.nombre)===cli_norm(nombre));
+  if(exacto) return exacto.nombre;
+  const parecido=lista.find(c=>cli_parecidos(c.nombre,nombre));
+  if(parecido&&confirm('¿Quisiste decir "'+parecido.nombre+'"?\n\nAceptar: usar "'+parecido.nombre+'"\nCancelar: seguir con "'+nombre+'"')) return parecido.nombre;
+  if(!lista.length) return nombre; // todavía no hay lista de clientes: se acepta como antes
+  if(!confirm('"'+nombre+'" no está en la lista de clientes.\n¿Lo agrego como cliente nuevo?')) return null;
+  lista.push({id:Date.now(),nombre:nombre.toUpperCase()});
+  lista.sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  await save('contactos'); cont_dlUpdate();
+  return nombre.toUpperCase();
+}
+// Agrupa los nombres usados en Ingresos que parecen el mismo cliente
+function cli_grupos(){
+  const cnt={};S.ingresos.items.forEach(i=>{const o=(i.origen||'').trim();if(o)cnt[o]=(cnt[o]||0)+1;});
+  const nombres=Object.keys(cnt);const padre={};nombres.forEach(n=>padre[n]=n);
+  const raiz=n=>padre[n]===n?n:(padre[n]=raiz(padre[n]));
+  for(let i=0;i<nombres.length;i++)for(let j=i+1;j<nombres.length;j++)if(cli_parecidos(nombres[i],nombres[j]))padre[raiz(nombres[i])]=raiz(nombres[j]);
+  const g={};nombres.forEach(n=>{(g[raiz(n)]=g[raiz(n)]||[]).push(n);});
+  return Object.values(g).map(ns=>{ns.sort((a,b)=>cnt[b]-cnt[a]||b.length-a.length);const enLista=S.contactos.clientes.find(c=>ns.some(n=>cli_norm(n)===cli_norm(c.nombre)));return {nombres:ns.map(n=>({n,c:cnt[n]})),final:(enLista?enLista.nombre:ns[0]).toUpperCase()};}).sort((a,b)=>b.nombres.length-a.nombres.length||a.final.localeCompare(b.final));
+}
+function cli_renderUnificar(){
+  const el=document.getElementById('cl-unif');if(!el)return;
+  if(!isAdmin()){el.innerHTML='';return;}
+  const gs=cli_grupos();window.__cliGrupos=gs;
+  const sinLista=gs.filter(g=>g.nombres.length>1||!S.contactos.clientes.some(c=>cli_norm(c.nombre)===cli_norm(g.final))||g.nombres.some(x=>x.n!==g.final));
+  if(!sinLista.length){el.innerHTML='<div class="empty">Todos los nombres de Ingresos ya coinciden con la lista de clientes.</div>';return;}
+  el.innerHTML=`<p style="font-size:13px;margin:0 0 10px">Estos son los nombres usados en Ingresos. Los que parecen el mismo cliente aparecen juntos. Corregí el <b>nombre final</b> si hace falta y tocá <b>Unificar</b>: se renombran los ingresos y el nombre final queda en la lista de clientes.</p>
+  <table><thead><tr><th>Nombres usados (cantidad de ingresos)</th><th>Nombre final</th></tr></thead><tbody>${sinLista.map(g=>{const i=gs.indexOf(g);return `<tr><td>${g.nombres.map(x=>`${x.n} <span style="color:#888">(${x.c})</span>`).join('<br>')}</td><td><input type="text" id="cl-unif-${i}" value="${g.final.replace(/"/g,'&quot;')}" style="width:100%"/></td></tr>`;}).join('')}</tbody></table>
+  <div style="margin-top:10px"><button class="btn-p" onclick="cli_guardarUnificacion()">Unificar</button></div>`;
+}
+window.cli_guardarUnificacion=async function(){
+  const gs=window.__cliGrupos||[];const mapa={};const finales=new Set();
+  gs.forEach((g,i)=>{const inp=document.getElementById('cl-unif-'+i);if(!inp)return;const f=inp.value.trim().toUpperCase();if(!f)return;finales.add(f);g.nombres.forEach(x=>{if(x.n!==f)mapa[x.n]=f;});});
+  const cambios=S.ingresos.items.filter(it=>mapa[(it.origen||'').trim()]).length;
+  if(!confirm('Se van a renombrar '+cambios+' ingresos y la lista de clientes va a quedar con '+finales.size+' nombres de estos grupos. ¿Seguimos?'))return;
+  try{const snap=await getDoc(doc(db,'gestion','ingresos'));if(snap.exists())S.ingresos=snap.data().value;}catch(e){}
+  S.ingresos.items.forEach(it=>{const o=(it.origen||'').trim();if(mapa[o])it.origen=mapa[o];});
+  await save('ingresos');
+  finales.forEach(f=>{if(!S.contactos.clientes.some(c=>cli_norm(c.nombre)===cli_norm(f)))S.contactos.clientes.push({id:Date.now()+Math.random(),nombre:f});});
+  S.contactos.clientes.sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  await save('contactos');
+  cont_renderClientes();cont_dlUpdate();cli_renderUnificar();
+  alert('✅ Listo: '+cambios+' ingresos renombrados.');
+};
+window.cli_renderUnificar=cli_renderUnificar;
 
 window.cont_delCliente = async function(id) {
   if(!isAdmin()){alert('Solo admin puede eliminar.');return;}
