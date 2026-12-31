@@ -5019,13 +5019,13 @@ function cont_dlUpdate() {
   });
   // p-dl (proveedores en pagos)
   const pdl = document.getElementById('p-dl');
-  if(pdl) pdl.innerHTML = [...new Set([...provs, ...S.proveedores.pagos.map(p=>p.proveedor)])].sort().map(n=>`<option value="${n}">`).join('');
+  if(pdl) pdl.innerHTML = prov_options(S.proveedores.pagos.map(p=>p.proveedor));
   // i-dl (clientes en ingresos)
   const idl = document.getElementById('i-dl');
   if(idl) idl.innerHTML = clientes.length ? cli_options() : [...new Set(S.ingresos.items.map(i=>i.origen))].sort().map(n=>`<option value="${n}">`).join('');
   // iva proveedores
   const ivdl = document.getElementById('iva-prov-dl');
-  if(ivdl) ivdl.innerHTML = [...new Set([...provs, ...S.iva.compras.map(c=>c.proveedor)])].sort().map(n=>`<option value="${n}">`).join('');
+  if(ivdl) ivdl.innerHTML = prov_options(S.iva.compras.map(c=>c.proveedor));
 }
 
 function renderContactos() {
@@ -5162,6 +5162,47 @@ window.cli_importarSaas=async function(lista,mapa){
   return {clientes:S.contactos.clientes.length,renombrados:n};
 };
 
+// ── Proveedores unificados ───────────────────────────────
+// Opciones de desplegable: fichas de Contactos (con razón social y CUIT como ayuda) + otros nombres usados que no son de una ficha
+function prov_options(usados){
+  const fichas=[...S.contactos.proveedores].sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  const conocido=n=>fichas.some(f=>cli_norm(f.nombre)===cli_norm(n)||(f.nombresViejos||[]).some(a=>cli_norm(a)===cli_norm(n)));
+  const vistos=new Set();const extra=[];
+  (usados||[]).forEach(n=>{n=(n||'').trim();const k=cli_norm(n);if(!n||vistos.has(k)||conocido(n))return;vistos.add(k);extra.push(n);});
+  const esc=v=>String(v).replace(/"/g,'&quot;');
+  return fichas.map(f=>{const et=[f.razonSocial,f.cuit].filter(Boolean).join(' · ');return `<option value="${esc(f.nombre)}"${et?` label="${esc(et)}"`:''}>`;}).join('')
+    + extra.sort((a,b)=>a.localeCompare(b)).map(n=>`<option value="${esc(n)}">`).join('');
+}
+// Carga o actualiza fichas de proveedores y renombra pagos, facturas de IVA y eCheqs según un mapa {nombre viejo: nombre nuevo}.
+// fichas: [{nombre, razonSocial, cuit, contacto, tel, email, banco, cbu, nroCuenta, obs}]. El nombre anterior queda en proveedorOriginal / beneficiarioOriginal.
+window.prov_unificar=async function(fichas,mapa){
+  if(!isAdmin()){alert('Solo admin.');return;}
+  fichas=fichas||[];mapa=mapa||{};
+  const m=n=>mapa[(n||'').trim()];
+  const nP=S.proveedores.pagos.filter(x=>m(x.proveedor)&&m(x.proveedor)!==x.proveedor).length;
+  const nI=S.iva.compras.filter(x=>m(x.proveedor)&&m(x.proveedor)!==x.proveedor).length;
+  const nE=S.echeqs.items.filter(x=>m(x.beneficiario)&&m(x.beneficiario)!==x.beneficiario).length;
+  if(!confirm('Se van a cargar/actualizar '+fichas.length+' fichas de proveedores y renombrar '+nP+' pagos, '+nI+' facturas de IVA y '+nE+' eCheqs. ¿Seguimos?'))return;
+  // recargar lo último de Firestore antes de tocar
+  for(const k of ['proveedores','iva','echeqs','contactos']){try{const snap=await getDoc(doc(db,'gestion',k));if(snap.exists())S[k]=snap.data().value;}catch(e){}}
+  const lista=S.contactos.proveedores;
+  fichas.forEach((f,i)=>{
+    let p=lista.find(x=>cli_norm(x.nombre)===cli_norm(f.nombre))||(f.cuit&&lista.find(x=>x.cuit&&x.cuit.replace(/\D/g,'')===f.cuit.replace(/\D/g,'')));
+    if(!p){p={id:Date.now()+i,nombre:f.nombre};lista.push(p);}
+    Object.entries(f).forEach(([k,v])=>{if(v!==undefined&&v!==''&&k!=='id')p[k]=v;});
+  });
+  Object.entries(mapa).forEach(([viejo,nuevo])=>{const p=lista.find(x=>cli_norm(x.nombre)===cli_norm(nuevo));if(p&&cli_norm(viejo)!==cli_norm(p.nombre)){p.nombresViejos=p.nombresViejos||[];if(!p.nombresViejos.some(a=>cli_norm(a)===cli_norm(viejo)))p.nombresViejos.push(viejo);}});
+  lista.sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  let r={pagos:0,iva:0,echeqs:0};
+  S.proveedores.pagos.forEach(x=>{const n=m(x.proveedor);if(n&&n!==x.proveedor){if(!x.proveedorOriginal)x.proveedorOriginal=x.proveedor;x.proveedor=n;r.pagos++;}});
+  S.iva.compras.forEach(x=>{const n=m(x.proveedor);if(n&&n!==x.proveedor){if(!x.proveedorOriginal)x.proveedorOriginal=x.proveedor;x.proveedor=n;r.iva++;}});
+  S.echeqs.items.forEach(x=>{const n=m(x.beneficiario);if(n&&n!==x.beneficiario){if(!x.beneficiarioOriginal)x.beneficiarioOriginal=x.beneficiario;x.beneficiario=n;r.echeqs++;}});
+  await save('contactos');await save('proveedores');await save('iva');await save('echeqs');
+  cont_dlUpdate();if(document.getElementById('pv-lista'))cont_renderProvs();
+  alert('✅ Listo: '+lista.length+' fichas de proveedores; renombrados '+r.pagos+' pagos, '+r.iva+' facturas de IVA y '+r.echeqs+' eCheqs.');
+  return r;
+};
+
 window.cont_delCliente = async function(id) {
   if(!isAdmin()){alert('Solo admin puede eliminar.');return;}
   if(!confirm('¿Eliminás este cliente?'))return;
@@ -5270,7 +5311,9 @@ function cont_renderProvs() {
   if(buscar) lista = lista.filter(p=>
     p.nombre.toLowerCase().includes(buscar)||
     (p.cuit||'').includes(buscar)||
-    (p.banco||'').toLowerCase().includes(buscar)
+    (p.banco||'').toLowerCase().includes(buscar)||
+    (p.razonSocial||'').toLowerCase().includes(buscar)||
+    (p.nombresViejos||[]).join(' ').toLowerCase().includes(buscar)
   );
   const bd = document.getElementById('pv-cont-badge'); if(bd) bd.textContent = S.contactos.proveedores.length;
   const el = document.getElementById('pv-lista');if(!el)return;
@@ -5282,7 +5325,9 @@ function cont_renderProvs() {
       <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px">
         <div>
           <div class="prov-card-nombre">🧾 ${p.nombre}</div>
+          ${p.razonSocial?`<div style="font-size:12px;color:#888">${p.razonSocial}</div>`:''}
           ${p.cuit?`<div style="font-size:12px;color:#888">CUIT: <strong>${p.cuit}</strong></div>`:''}
+          ${(p.nombresViejos||[]).length?`<div style="font-size:11px;color:#aaa">También cargado como: ${p.nombresViejos.join(', ')}</div>`:''}
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0">
           <button class="btn-s" onclick="prov_abrirEditar(${p.id})" style="font-size:11px;padding:4px 10px">✏ Editar</button>
